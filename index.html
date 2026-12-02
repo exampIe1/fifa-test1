@@ -479,10 +479,13 @@ function createPlayer(team,number,x,z){
 
   group.position.set(x,0,z);
   scene.add(group);
+  group.rotation.y = team === "blue" ? 0 : Math.PI;
 
   const player={
     group,team,number,
     x,z,
+    homeX:x,
+    homeZ:z,
     vx:0,vz:0,
     speed:team==="blue"?8:7,
     hasBall:false
@@ -544,6 +547,7 @@ let ballVelocity=new THREE.Vector3();
 const pressed={};
 
 let selected=bluePlayers[9];
+ballOwner=selected;
 let matchTime=0;
 let matchRunning=true;
 let scoreBlue=0;
@@ -604,7 +608,7 @@ function movePlayer(p,dt){
   p.group.position.set(p.x,0,p.z);
 
   if(length>0){
-    p.group.rotation.y=Math.atan2(x,z);
+    p.group.rotation.y=Math.atan2(-x,-z);
   }
 
   if(ballOwner===p){
@@ -618,9 +622,9 @@ function updateOwnedBall(){
   const p=ballOwner;
 
   const direction=new THREE.Vector3(
-    Math.sin(p.group.rotation.y),
+    -Math.sin(p.group.rotation.y),
     0,
-    Math.cos(p.group.rotation.y)
+    -Math.cos(p.group.rotation.y)
   );
 
   ball.position.set(
@@ -634,66 +638,120 @@ function updateOwnedBall(){
    AI
 ========================= */
 
+
 function aiUpdate(dt){
-  for(const p of redPlayers){
-    let target;
 
-    if(p===redPlayers[0]){
-      target=new THREE.Vector3(0,0,29);
-    }else{
-      target=new THREE.Vector3(
-        -selected.x*.4,
-        0,
-        -selected.z*.7
-      );
-    }
+  // BLUE TEAM: 각자의 포지션 유지
+  for(const p of bluePlayers){
 
-    const dx=target.x-p.x;
-    const dz=target.z-p.z;
-    const length=Math.hypot(dx,dz);
+    if(p===selected) continue;
 
-    if(length>2){
-      p.x+=dx/length*p.speed*dt*.65;
-      p.z+=dz/length*p.speed*dt*.65;
-      p.group.rotation.y=Math.atan2(dx,dz);
+    const offsetX = ball.position.x * 0.12;
+    const offsetZ = ball.position.z * 0.08;
+
+    const targetX = p.homeX + offsetX;
+    const targetZ = p.homeZ + offsetZ;
+
+    const dx=targetX-p.x;
+    const dz=targetZ-p.z;
+
+    const distance=Math.hypot(dx,dz);
+
+    if(distance>1.5){
+      const speed=Math.min(distance,5*dt);
+
+      p.x+=dx/distance*speed;
+      p.z+=dz/distance*speed;
+
       p.group.position.set(p.x,0,p.z);
     }
   }
 
-  // Teammate positioning
-  for(const p of bluePlayers){
-    if(p===selected)continue;
+  // RED TEAM: 가장 가까운 선수만 공을 추격
+  const nearestRed=redPlayers.reduce((a,b)=>{
 
-    const targetX=selected.x*.55;
-    const targetZ=selected.z-8;
+    const da=Math.hypot(
+      a.x-ball.position.x,
+      a.z-ball.position.z
+    );
 
-    p.x+= (targetX-p.x)*dt*.25;
-    p.z+= (targetZ-p.z)*dt*.25;
+    const db=Math.hypot(
+      b.x-ball.position.x,
+      b.z-ball.position.z
+    );
 
-    p.group.position.set(p.x,0,p.z);
+    return da<db?a:b;
+
+  });
+
+  for(const p of redPlayers){
+
+    if(p===nearestRed){
+
+      const dx=ball.position.x-p.x;
+      const dz=ball.position.z-p.z;
+
+      const distance=Math.hypot(dx,dz);
+
+      if(distance>1.5){
+
+        p.x+=dx/distance*p.speed*dt*.8;
+        p.z+=dz/distance*p.speed*dt*.8;
+
+        p.group.position.set(p.x,0,p.z);
+      }
+
+    }else{
+
+      // 나머지 선수들은 원래 포지션 유지
+      const dx=p.homeX-p.x;
+      const dz=p.homeZ-p.z;
+
+      const distance=Math.hypot(dx,dz);
+
+      if(distance>2){
+
+        p.x+=dx/distance*Math.min(distance,4*dt);
+        p.z+=dz/distance*Math.min(distance,4*dt);
+
+        p.group.position.set(p.x,0,p.z);
+      }
+    }
   }
 
-  // Possession
+  // 가까운 선수만 공 소유 가능
   if(!ballOwner){
+
+    let nearest=null;
+    let minDistance=2.0;
+
     for(const p of players){
-      const dist=Math.hypot(
+
+      const d=Math.hypot(
         p.x-ball.position.x,
         p.z-ball.position.z
       );
 
-      if(dist<1.8){
-        ballOwner=p;
-        break;
+      if(d<minDistance){
+        minDistance=d;
+        nearest=p;
       }
+    }
+
+    if(nearest){
+      ballOwner=nearest;
     }
   }
 }
+
 
 /* =========================
    BALL PHYSICS
 ========================= */
 
+
 function ballUpdate(dt){
+
   if(ballOwner){
     updateOwnedBall();
     return;
@@ -702,45 +760,54 @@ function ballUpdate(dt){
   ball.position.x+=ballVelocity.x*dt;
   ball.position.z+=ballVelocity.z*dt;
 
-  ballVelocity.multiplyScalar(Math.pow(.985,dt*60));
+  ballVelocity.multiplyScalar(
+    Math.pow(.985,dt*60)
+  );
 
-  if(Math.abs(ballVelocity.x)+Math.abs(ballVelocity.z)<.05){
+  if(
+    Math.abs(ballVelocity.x)+
+    Math.abs(ballVelocity.z)<.05
+  ){
     ballVelocity.set(0,0,0);
   }
 
-  if(ball.position.x<-55||ball.position.x>55){
+  // BLUE 공격 방향: -Z
+  if(ball.position.z < -38){
+
+    if(Math.abs(ball.position.x)<3.7){
+      scoreBlue++;
+      resetBall();
+    }else{
+      ball.position.z=-38;
+      ballVelocity.z=Math.abs(ballVelocity.z)*.7;
+    }
+  }
+
+  // RED 공격 방향: +Z
+  if(ball.position.z > 38){
+
+    if(Math.abs(ball.position.x)<3.7){
+      scoreRed++;
+      resetBall();
+    }else{
+      ball.position.z=38;
+      ballVelocity.z=-Math.abs(ballVelocity.z)*.7;
+    }
+  }
+
+  if(ball.position.x<-55 || ball.position.x>55){
     ballVelocity.x*=-.7;
+    ball.position.x=THREE.MathUtils.clamp(
+      ball.position.x,-55,55
+    );
   }
 
-  if(ball.position.z<-38||ball.position.z>38){
-    ballVelocity.z*=-.7;
-  }
-
-  ball.position.x=THREE.MathUtils.clamp(
-    ball.position.x,-55,55
-  );
-
-  ball.position.z=THREE.MathUtils.clamp(
-    ball.position.z,-38,38
-  );
-
-  ball.position.y=.45+Math.abs(
-    Math.sin(Date.now()*.008)
-  )*.04;
-
-  // Goal detection
-  if(Math.abs(ball.position.z)>38 &&
-     Math.abs(ball.position.x)<3.6){
-
-    if(ball.position.z<0)scoreRed++;
-    else scoreBlue++;
-
-    resetBall();
-  }
+  ball.position.y=.45;
 
   document.getElementById("score").textContent=
     scoreBlue+" : "+scoreRed;
 }
+
 
 function resetBall(){
   ballOwner=null;
@@ -753,10 +820,17 @@ function resetBall(){
 ========================= */
 
 function switchPlayer(){
+
+  if(ballOwner && ballOwner.team==="blue"){
+    selected=ballOwner;
+    return;
+  }
+
   let nearest=bluePlayers[0];
   let min=Infinity;
 
   for(const p of bluePlayers){
+
     const d=Math.hypot(
       p.x-ball.position.x,
       p.z-ball.position.z
@@ -771,55 +845,113 @@ function switchPlayer(){
   selected=nearest;
 }
 
-function passBall(through){
-  if(ballOwner!==selected)return;
 
-  let target=bluePlayers
-    .filter(p=>p!==selected)
-    .sort((a,b)=>{
-      return (
-        Math.abs(a.z-selected.z)-
-        Math.abs(b.z-selected.z)
-      );
-    })[0];
+function getPossession(){
+
+  if(ballOwner===selected) return true;
+
+  const d=Math.hypot(
+    selected.x-ball.position.x,
+    selected.z-ball.position.z
+  );
+
+  if(d<3.5){
+    ballOwner=selected;
+    return true;
+  }
+
+  document.getElementById("status").textContent=
+    "BALL IS TOO FAR";
+
+  return false;
+}
+
+function passBall(through){
+
+  if(!getPossession()) return;
+
+  const candidates=bluePlayers.filter(
+    p=>p!==selected
+  );
+
+  let target;
 
   if(through){
-    target=bluePlayers
-      .filter(p=>p!==selected)
-      .reduce((a,b)=>a.z<b.z?a:b);
+
+    target=candidates
+      .filter(p=>p.z<selected.z-1)
+      .sort((a,b)=>a.z-b.z)[0];
+
+  }else{
+
+    target=candidates
+      .filter(p=>p.z<selected.z-1)
+      .sort((a,b)=>{
+
+        const da=Math.hypot(
+          a.x-selected.x,
+          a.z-selected.z
+        );
+
+        const db=Math.hypot(
+          b.x-selected.x,
+          b.z-selected.z
+        );
+
+        return da-db;
+      })[0];
+  }
+
+  if(!target){
+    target=candidates.reduce((a,b)=>{
+      return Math.hypot(
+        a.x-selected.x,
+        a.z-selected.z
+      )<
+      Math.hypot(
+        b.x-selected.x,
+        b.z-selected.z
+      )?a:b;
+    });
   }
 
   const dx=target.x-selected.x;
   const dz=target.z-selected.z;
 
-  const direction=new THREE.Vector3(dx,0,dz)
-    .normalize();
+  const direction=new THREE.Vector3(
+    dx,0,dz
+  ).normalize();
 
   ballOwner=null;
-  ballVelocity.copy(direction.multiplyScalar(
-    through?24:17
-  ));
+
+  ballVelocity.copy(
+    direction.multiplyScalar(through?24:17)
+  );
 
   document.getElementById("status").textContent=
     through?"THROUGH PASS":"PASS";
 }
 
 function shoot(){
-  if(ballOwner!==selected)return;
 
-  ballOwner=null;
+  if(!getPossession()) return;
 
   const direction=new THREE.Vector3(
-    -selected.x*.15,
+    -selected.x*.12,
     0,
     -1
   ).normalize();
 
-  ballVelocity.copy(direction.multiplyScalar(32));
+  ballOwner=null;
+
+  ballVelocity.copy(
+    direction.multiplyScalar(32)
+  );
 
   document.getElementById("status").textContent=
     "SHOT!";
 }
+
 
 function tackle(){
   const enemy=redPlayers.reduce((a,b)=>{
